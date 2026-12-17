@@ -1,0 +1,13 @@
+fastapi
+uvicorn[standard]
+argon2-cffi
+pydantic[email]
+httpx
+pytest
+python-dotenv
+
+psycopg[binary,pool]
+
+fastembed
+
+cryptography

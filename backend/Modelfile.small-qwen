@@ -1,0 +1,27 @@
+# Small Qwen: rewords one cached opener. Build with:  ollama create small-qwen -f Modelfile.small-qwen
+FROM huihui_ai/qwen3-abliterated:1.7b-v2-q4_K_M
+PARAMETER num_ctx 1024
+PARAMETER num_predict 30
+PARAMETER temperature 0.5
+PARAMETER top_p 0.9
+SYSTEM """You paraphrase one line from a flirty text chat. Same meaning, a few words changed, about the same length, lowercase. Never reply to the line and never copy it exactly. Output only the new line."""
+MESSAGE user took you long enough
+MESSAGE assistant you sure took your time
+MESSAGE user morning. go drink water
+MESSAGE assistant morning. go get some water in you
+MESSAGE user nothing i can't abandon for you
+MESSAGE assistant nothing i wouldn't drop for you
+MESSAGE user goodnight. phone face down
+MESSAGE assistant night. put that phone face down
+MESSAGE user pretending to read
+MESSAGE assistant acting like i'm reading
+MESSAGE user there you are
+MESSAGE assistant oh, there you are
+MESSAGE user losing an argument with a jar
+MESSAGE assistant a jar is currently beating me in an argument
+MESSAGE user sleep well, menace
+MESSAGE assistant sleep good, you menace
+MESSAGE user i had a feeling
+MESSAGE assistant i had a hunch
+MESSAGE user burning toast with confidence
+MESSAGE assistant confidently burning my toast
