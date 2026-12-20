@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from . import auth, learning, msgstore, safety, vectors
 from .db import get_db
-from .model.base import ModelError, ModelProvider
+from .model.base import Filtered, ModelError, ModelProvider
 
 router = APIRouter(prefix="/api")
 log = logging.getLogger(__name__)
@@ -35,22 +35,29 @@ def _thread(db, user_id: str, key: str):
     return db.execute("SELECT * FROM threads WHERE user_id = ? AND persona_key = ?", (user_id, key)).fetchone()
 
 
-def _plain(rows) -> list[dict]:
-    return [{"role": r["role"], "content": r["content"]} for r in rows]
+# Turns that the provider's filter rejected are stored with this suffix on their role. Only Small Qwen sees them.
+LOCAL = ":local"
+
+
+def _plain(rows, local: bool = False) -> list[dict]:
+    return [{"role": r["role"].removesuffix(LOCAL), "content": r["content"]} for r in rows
+            if local or not r["role"].endswith(LOCAL)]
 
 
 def load(user_id: str, key: str) -> tuple[list[dict], str, list[str]]:
-    """Returns (recent messages, summary of older ones, facts about the user)."""
+    """Returns (recent messages with roles as stored, summary of older ones, facts about the user)."""
     with get_db() as db:
         t = _thread(db, user_id, key)
         facts = [r["content"] for r in db.execute(
             "SELECT content FROM facts WHERE user_id = ? ORDER BY id", (user_id,))]
-    recent = _plain(msgstore.after(user_id, key, t["summary_cursor"])[-60:])
+    recent = [{"role": r["role"], "content": r["content"]}
+              for r in msgstore.after(user_id, key, t["summary_cursor"])[-60:]]
     return recent, t["summary"], facts
 
 
-def save_turn(user_id: str, key: str, user_text: str, reply: str) -> None:
-    msgstore.append(user_id, key, [("user", user_text), ("assistant", reply)])
+def save_turn(user_id: str, key: str, user_text: str, reply: str, local: bool = False) -> None:
+    tag = LOCAL if local else ""
+    msgstore.append(user_id, key, [("user" + tag, user_text), ("assistant" + tag, reply)])
     with get_db() as db:
         _thread(db, user_id, key)
         db.execute("INSERT INTO activity (user_id, persona_key, at) VALUES (?, ?, ?)"
@@ -76,6 +83,7 @@ def _without_safeword_turns(messages: list[dict]) -> list[dict]:
 
 async def update(provider: ModelProvider, user_id: str, key: str, adult: bool) -> None:
     """Runs after a reply is sent. A failure leaves the cursors alone, so it retries next turn."""
+    fresh = []
     try:
         with get_db() as db:
             t = _thread(db, user_id, key)
@@ -88,10 +96,10 @@ async def update(provider: ModelProvider, user_id: str, key: str, adult: bool) -
             existing = learning.existing_for_prompt(user_id, key, adult)
             new, feedback = [], []
             payload = {"known": known, "messages": usable}
-            if vectors.enabled():
+            if vectors.memory_enabled():
                 payload["existing"] = [{"n": n, "kind": r["kind"], "content": r["content"]} for n, r in enumerate(existing)]
             raw = await safety.complete(provider, [
-                {"role": "system", "content": learning.EXTRACT if vectors.enabled() else _FACTS},
+                {"role": "system", "content": learning.EXTRACT if vectors.memory_enabled() else _FACTS},
                 {"role": "user", "content": safety.as_data(payload, "Output only the JSON described in your instructions.")},
             ]) if usable else "[]"
             data = json.loads(raw.removeprefix("```json").removeprefix("```").removesuffix("```"))
@@ -122,13 +130,19 @@ async def update(provider: ModelProvider, user_id: str, key: str, adult: bool) -
                                (summary[:4000], old[-1]["id"], user_id, key))
     except safety.MinorUser:
         lock_adult(user_id)
+    except Filtered:
+        # The provider won't read this batch, and never will: skip it so later messages can still be learned from.
+        log.info("provider filtered a memory batch, skipping it")
+        with get_db() as db:
+            db.execute("UPDATE threads SET facts_cursor = ? WHERE user_id = ? AND persona_key = ?",
+                       (fresh[-1]["id"] if fresh else 0, user_id, key))
     except (ModelError, ValueError, TypeError, vectors.VectorError, HTTPException) as e:
         log.warning("memory update failed: %s", type(e).__name__)
 
 
 @router.get("/history")
 def history(persona_id: str = "", user_id: str = Depends(auth.current_user)):
-    return _plain(msgstore.after(user_id, persona_id, 0))
+    return _plain(msgstore.after(user_id, persona_id, 0), local=True)
 
 
 @router.delete("/history", status_code=204)

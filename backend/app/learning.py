@@ -116,7 +116,7 @@ def _search(user_id: str, key: str, message: str) -> dict[str, tuple[float, list
 
 async def recall(user_id: str, key: str, message: str, adult: bool) -> list[str]:
     """Relevant memories as prompt lines. Never raises: with no memory, she just replies without it."""
-    if not vectors.enabled():
+    if not vectors.memory_enabled():
         return []
     try:
         rows = _rows(user_id, key, adult)
@@ -144,7 +144,7 @@ async def recall(user_id: str, key: str, message: str, adult: bool) -> list[str]
 
 
 def existing_for_prompt(user_id: str, key: str, adult: bool) -> list[dict]:
-    return _rows(user_id, key, adult)[-40:] if vectors.enabled() else []
+    return _rows(user_id, key, adult)[-40:] if vectors.memory_enabled() else []
 
 
 def parse(data: dict, existing: list[dict]) -> tuple[list[dict], list[tuple[str, int]]]:

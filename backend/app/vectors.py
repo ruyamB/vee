@@ -23,6 +23,12 @@ def enabled() -> bool:
     return bool(os.environ.get("QDRANT_URL"))
 
 
+def memory_enabled() -> bool:
+    """Long-term memory needs Qdrant and the embedding model, which isn't installed on serverless."""
+    import importlib.util
+    return enabled() and importlib.util.find_spec("fastembed") is not None
+
+
 def collection(kind: str) -> str:
     return os.environ.get("QDRANT_PREFIX", "filthbot_") + KINDS[kind]
 

@@ -1,0 +1,8 @@
+# What Vercel installs for the API. No fastembed or pytest: the embedding model is too big for a function.
+fastapi
+argon2-cffi
+pydantic[email]
+httpx
+python-dotenv
+psycopg[binary,pool]
+cryptography

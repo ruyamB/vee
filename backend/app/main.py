@@ -1,3 +1,4 @@
+import os
 import uuid
 from contextlib import asynccontextmanager
 
@@ -54,7 +55,7 @@ def _neon_user(neon_id: str, email: str) -> str:
 
 def _set_cookie(resp: Response, token: str) -> None:
     resp.set_cookie(
-        auth.COOKIE, token, httponly=True, samesite="lax",
+        auth.COOKIE, token, httponly=True, samesite="lax", secure=os.environ.get("VERCEL") == "1",
         max_age=auth.SESSION_DAYS * 86400, path="/",
     )
 

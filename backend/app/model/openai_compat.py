@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 
 import httpx
 
-from .base import ModelError
+from .base import ContentFiltered, ModelError
 
 RETRY_DELAYS = (2, 5, 10)  # seconds to wait after each 429 before trying again
 
@@ -43,6 +43,8 @@ class OpenAICompatProvider:
                 async with client.stream("POST", self.url, json=body, headers=headers) as r:
                     if r.status_code == 429:
                         raise _RateLimited("the model provider is rate limiting you, wait a bit and try again")
+                    if r.status_code == 400 and b"data_inspection_failed" in await r.aread():
+                        raise ContentFiltered("the model provider filtered this request")
                     if r.status_code != 200:
                         raise ModelError("the model provider is rate limiting you, wait a bit and try again"
                                          if r.status_code == 429 else f"model provider returned HTTP {r.status_code}")
@@ -54,6 +56,8 @@ class OpenAICompatProvider:
                             return
                         event = json.loads(data)
                         if event.get("error"):
+                            if "data_inspection_failed" in json.dumps(event["error"]):
+                                raise ContentFiltered("the model provider filtered this request")
                             raise ModelError("model provider returned an error")
                         for choice in event.get("choices") or []:
                             text = (choice.get("delta") or {}).get("content")

@@ -165,7 +165,7 @@ def get_db():
     if url:
         if url not in _pools:
             _pools[url] = ConnectionPool(
-                url, min_size=1, max_size=10, open=True, check=ConnectionPool.check_connection,
+                url, min_size=0, max_size=int(os.environ.get("DB_POOL_MAX", "10")), open=True, check=ConnectionPool.check_connection,
                 kwargs={"row_factory": dict_row, "prepare_threshold": None},
             )
         with _pools[url].connection() as conn:  # commits on success, rolls back on error

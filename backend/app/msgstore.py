@@ -23,6 +23,8 @@ def in_qdrant() -> bool:
 @lru_cache
 def _cipher():
     from cryptography.fernet import Fernet
+    if os.environ.get("MESSAGES_KEY"):  # serverless has no writable disk
+        return Fernet(os.environ["MESSAGES_KEY"].encode())
     if not KEY_FILE.exists():
         KEY_FILE.write_bytes(Fernet.generate_key())
     return Fernet(KEY_FILE.read_bytes())
@@ -57,7 +59,9 @@ def _rows(user_id: str, key: str) -> list[dict]:
 
 def write(user_id: str, key: str, rows: list[tuple[int, str, str]]) -> None:
     """rows: (seq, role, text). Ids are derived from the position, so writing the same row twice is harmless."""
-    embedded = vectors.embed([text for _, _, text in rows])
+    # Nothing searches messages, so they all get the same dummy vector. No embedding model needed,
+    # and no readable fingerprint of what you said sitting next to the encrypted text.
+    embedded = [[1.0] + [0.0] * (vectors.DIM - 1)] * len(rows)
     points = [{
         "id": str(uuid.uuid5(uuid.NAMESPACE_URL, f"{user_id}/{key}/{seq}")), "vector": vector,
         "payload": {"user_id": user_id, "persona_key": key, "seq": seq, "role": role,

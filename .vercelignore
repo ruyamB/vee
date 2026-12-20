@@ -1,0 +1,16 @@
+.env
+.env.*
+!.env.example
+*.key
+*.db
+.git
+.claude
+specs
+backend/.venv
+backend/tests
+backend/.env
+backend/messages.key
+backend/*.db
+web/node_modules
+web/dist
+**/__pycache__

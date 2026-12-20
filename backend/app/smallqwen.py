@@ -103,11 +103,13 @@ _VERDICT = {"type": "object", "required": ["block", "minor_user"],
 class ChatModel:
     async def stream(self, messages):
         body = {"model": os.environ.get("SMALL_QWEN_CHAT_MODEL", "huihui_ai/qwen3-abliterated:1.7b-v2-q4_K_M"),
-                "messages": messages, "stream": False, "think": False, "keep_alive": "30m",
-                "options": {"num_ctx": 8192, "num_predict": 200}}
+                "messages": messages, "stream": False, "think": False, "keep_alive": "24h",
+                "options": {"num_ctx": 4096, "num_predict": 60}}
         if messages[0]["content"].startswith(safety._CLASSIFIER[:60]):
             body["format"] = _VERDICT
             body["options"]["temperature"] = 0
+        else:  # it repeats itself at the defaults
+            body["options"].update(temperature=1.0, repeat_penalty=1.2)
         try:
             async with httpx.AsyncClient(timeout=180) as client:
                 r = await client.post(_url(), json=body)
@@ -118,10 +120,27 @@ class ChatModel:
         yield text.split("</think>")[-1].strip()
 
 
+def slim(persona: dict | None) -> dict | None:
+    """Prompt reading is the slow part on a CPU, so Small Qwen gets only what shapes her voice."""
+    return persona and {k: v for k, v in persona.items() if k in ("name", "personality", "style", "examples")}
+
+
+def strip_echo(message: str, reply: str) -> str:
+    """Small Qwen likes to repeat the message back before answering it."""
+    said = " ".join(_words(message))
+    for end in range(len(reply), 0, -1):
+        if said and " ".join(_words(reply[:end])) == said:
+            return reply[end:].lstrip(" .,!?-") or reply
+    return reply
+
+
 def warm() -> None:
     """Load the model in the background, so the first opener doesn't hit the timeout."""
     def run():
         try:
+            httpx.post(_url(), timeout=180, json={
+                "model": os.environ.get("SMALL_QWEN_CHAT_MODEL", "huihui_ai/qwen3-abliterated:1.7b-v2-q4_K_M"),
+                "messages": [], "keep_alive": "24h", "options": {"num_ctx": 4096}})
             httpx.post(_url(), json=_body("hey yourself"), timeout=120)
         except httpx.HTTPError as e:
             log.warning("small qwen not reachable: %s", type(e).__name__)

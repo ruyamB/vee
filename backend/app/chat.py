@@ -1,4 +1,6 @@
 import json
+import logging
+import os
 import re
 import time
 from collections import defaultdict, deque
@@ -10,10 +12,11 @@ from pydantic import BaseModel, Field
 
 from . import auth, learning, length, memory, pacing, personas, quota, router as routing, safety, smallqwen
 from .db import get_db
-from .model.base import ModelError, ModelProvider
+from .model.base import Filtered, ModelError, ModelProvider
 from .model.openai_compat import get_provider
 
 router = APIRouter()
+log = logging.getLogger(__name__)
 
 SAFEWORD_REPLY = "Okay, stopping here. No more scene. Are you alright?"
 
@@ -25,6 +28,10 @@ class ChatReq(BaseModel):
     # History lives on the server; the client only sends the new user message.
     message: str = Field(min_length=1, max_length=8000)
     persona_id: str | None = None
+
+
+def _serverless() -> bool:
+    return os.environ.get("VERCEL") == "1"
 
 
 def provider_dep() -> ModelProvider:
@@ -103,7 +110,8 @@ async def chat(
     recent, summary, facts = memory.load(user_id, key)
     if summary or facts:
         context.append({"role": "memory", "content": {"summary": summary, "facts": facts}})
-    history = [*recent, {"role": "user", "content": req.message}]
+    message = {"role": "user", "content": req.message}
+    history = [*memory._plain(recent), message]
     words = length.target_words(persona, req.message)
 
     async def events():
@@ -115,28 +123,46 @@ async def chat(
         prompt = safety.system_prompt(adult, persona, summary, facts, notes)
         if words:
             prompt += length.instruction(words)
-        try:
-            if adult and smallqwen.only() and smallqwen.sounds_underage(history):
-                yield _sse("blocked", blocked)
-                return
-            if not await safety.is_allowed(provider, [*context, *history], adult):
-                yield _sse("blocked", blocked)
-                return
-            # The reply is held back until the output check passes.
-            reply = await safety.complete(
-                provider, [{"role": "system", "content": prompt}, *history]
-            )
-            if words:
-                reply = length.trim(reply, words)
-            if not reply:
+        async def generate(model: ModelProvider, history: list[dict], code_check: bool,
+                           prompt: str = prompt, tries: int = 1) -> str | None:
+            """A reply that passed both safety checks, or None if it was blocked."""
+            if code_check and smallqwen.sounds_underage(history):
+                return None
+            if not await safety.is_allowed(model, [*context, *history], adult):
+                return None
+            said = {m["content"] for m in history if m["role"] == "assistant"}
+            for _ in range(tries):  # small models repeat themselves
+                text = await safety.complete(model, [{"role": "system", "content": prompt}, *history])
+                if words:
+                    text = length.trim(text, words)
+                if text not in said:
+                    break
+            if not text:
                 raise ModelError("model returned an empty reply")
-            if not await safety.is_allowed(
-                provider, [*context, *history, {"role": "assistant", "content": reply}], adult
-            ):
+            if not await safety.is_allowed(model, [*context, *history, {"role": "assistant", "content": text}], adult):
+                return None
+            return text
+
+        local = False
+        try:
+            try:
+                reply = await generate(provider, history, adult and smallqwen.only())
+            except Filtered:
+                if not smallqwen.enabled() or (adult and not smallqwen.adult_allowed()):
+                    raise
+                log.info("provider filtered the request, answering with small qwen")
+                local = True
+                short = safety.system_prompt(adult, smallqwen.slim(persona), "", facts, notes)
+                reply = await generate(smallqwen.ChatModel(),
+                                       [*memory._plain(recent, local=True)[-8:], message], True,
+                                       short + (length.instruction(words) if words else ""), tries=3)
+                if reply:
+                    reply = smallqwen.strip_echo(req.message, reply)
+            if reply is None:
                 yield _sse("blocked", blocked)
                 return
             await pacing.wait(persona, started)
-            memory.save_turn(user_id, key, req.message, reply)
+            memory.save_turn(user_id, key, req.message, reply, local)
         except safety.MinorUser:
             memory.lock_adult(user_id)
             yield _sse("blocked", {"message": "This app is for adults only, so adult mode is now off for this account."})
@@ -150,7 +176,9 @@ async def chat(
         for i in range(0, len(reply), 40):
             yield _sse("token", {"text": reply[i:i + 40]})
         yield _sse("done", {})
+        if _serverless() and not smallqwen.only():  # nothing runs after the response there, so learn now
+            await memory.update(provider, user_id, key, adult)
 
     return StreamingResponse(events(), media_type="text/event-stream",
-                             background=None if smallqwen.only() else
+                             background=None if smallqwen.only() or _serverless() else
                              BackgroundTask(memory.update, provider, user_id, key, adult))
