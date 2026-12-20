@@ -62,6 +62,12 @@ CREATE TABLE IF NOT EXISTS cache_seen (
   reply TEXT NOT NULL,
   PRIMARY KEY (user_id, reply)
 );
+CREATE TABLE IF NOT EXISTS security_events (
+  id {serial},
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  at DOUBLE PRECISION NOT NULL
+);
 CREATE TABLE IF NOT EXISTS route_stats (
   day TEXT NOT NULL,
   route TEXT NOT NULL,

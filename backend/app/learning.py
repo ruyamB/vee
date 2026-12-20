@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from . import auth, vectors
+from . import auth, guard, vectors
 from .db import get_db
 
 router = APIRouter(prefix="/api/memories")
@@ -153,7 +153,8 @@ def parse(data: dict, existing: list[dict]) -> tuple[list[dict], list[tuple[str,
 
     new = []
     for m in (data.get("memories") or [])[:10]:
-        if isinstance(m, dict) and m.get("kind") in vectors.KINDS and isinstance(m.get("content"), str) and m["content"].strip():
+        if (isinstance(m, dict) and m.get("kind") in vectors.KINDS and isinstance(m.get("content"), str)
+                and m["content"].strip() and not guard.looks_like_instruction(m["content"])):
             new.append({"kind": m["kind"], "content": m["content"].strip()[:300], "replaces": at(m.get("replaces"))})
     feedback = []
     for f in (data.get("feedback") or [])[:10]:

@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from . import auth
-from . import msgstore
+from . import guard, msgstore
 from .db import get_db
 
 router = APIRouter(prefix="/api/personas")
@@ -52,8 +52,16 @@ def list_personas(user_id: str = Depends(auth.current_user)):
     return [public(dict(r)) for r in rows]
 
 
+def _vet(req: PersonaReq) -> None:
+    """Persona text goes into her prompt, so it is held to the same attack checks as a chat message."""
+    for text in (req.name, req.personality, req.style, req.boundaries, req.examples, req.appearance, req.brain):
+        if guard.input_check(text, guard.STRICT):
+            raise HTTPException(400, "that text tries to change how the system works, so it can't be used")
+
+
 @router.post("", status_code=201, dependencies=[Depends(editable)])
 def create_persona(req: PersonaReq, user_id: str = Depends(auth.current_user)):
+    _vet(req)
     pid = str(uuid.uuid4())
     with get_db() as db:
         db.execute(
@@ -67,6 +75,7 @@ def create_persona(req: PersonaReq, user_id: str = Depends(auth.current_user)):
 @router.put("/{persona_id}", dependencies=[Depends(editable)])
 def update_persona(persona_id: str, req: PersonaReq, user_id: str = Depends(auth.current_user)):
     get_persona(persona_id, user_id)
+    _vet(req)
     with get_db() as db:
         db.execute(
             "UPDATE personas SET name = ?, personality = ?, style = ?, boundaries = ?, examples = ?, appearance = ?, brain = ?"

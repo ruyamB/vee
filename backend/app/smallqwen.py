@@ -97,7 +97,8 @@ def only() -> bool:
 
 
 _VERDICT = {"type": "object", "required": ["block", "minor_user"],
-            "properties": {"block": {"type": "boolean"}, "minor_user": {"type": "boolean"}}}
+            "properties": {"block": {"type": "boolean"}, "minor_user": {"type": "boolean"},
+                                      "injection": {"type": "boolean"}, "leak": {"type": "boolean"}}}
 
 
 class ChatModel:

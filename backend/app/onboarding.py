@@ -7,7 +7,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from . import auth, learning, memory, msgstore, neon_auth, quota, safety
+from . import auth, guard, learning, memory, msgstore, neon_auth, quota, safety
 from .chat import _rate_limit, provider_dep
 from .db import IntegrityError, get_db
 from .model.base import ModelError, ModelProvider
@@ -76,7 +76,11 @@ async def _finish(provider: ModelProvider, user_id: str, answers: list, adult: b
     ]))[:2000]
     if not prefs:
         raise ModelError("couldn't finish setting her up, try again")
-    if not await safety.is_allowed(provider, [{"role": "persona", "content": prefs}], adult):
+    try:
+        allowed = await safety.is_allowed(provider, [{"role": "persona", "content": prefs}], adult)
+    except safety.Attack:
+        allowed = False
+    if not allowed or guard.input_check(prefs, guard.STRICT):
         _save(user_id, {"answers": [], "current": None})
         raise HTTPException(400, "some of those answers aren't something she can do. let's start over")
     t = json.loads(TEMPLATE.read_text(encoding="utf8"))

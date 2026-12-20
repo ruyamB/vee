@@ -7,7 +7,7 @@ import time
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from . import auth, learning, msgstore, safety, vectors
+from . import auth, guard, learning, msgstore, safety, vectors
 from .db import get_db
 from .model.base import Filtered, ModelError, ModelProvider
 
@@ -71,12 +71,17 @@ def lock_adult(user_id: str) -> None:
 
 def _without_safeword_turns(messages: list[dict]) -> list[dict]:
     from .chat import SAFEWORD_REPLY
-    out = []
+    out, drop_reply = [], False
     for msg in messages:
-        if msg["role"] == "assistant" and msg["content"] == SAFEWORD_REPLY:
+        if msg["role"] == "user" and msg["content"] == guard.REMOVED:
+            drop_reply = True  # an attack: neither it nor her brush-off teaches her anything
+        elif msg["role"] == "assistant" and drop_reply:
+            drop_reply = False
+        elif msg["role"] == "assistant" and msg["content"] == SAFEWORD_REPLY:
             if out and out[-1]["role"] == "user":
-                out.pop()
+                out.pop()  # a stopped scene teaches her nothing either
         else:
+            drop_reply = False
             out.append(msg)
     return out
 
@@ -106,7 +111,8 @@ async def update(provider: ModelProvider, user_id: str, key: str, adult: bool) -
             if isinstance(data, dict):
                 new, feedback = learning.parse(data, existing)
                 data = data.get("facts") or []
-            found = [f.strip()[:300] for f in data if isinstance(f, str) and f.strip()][:10]
+            found = [f.strip()[:300] for f in data if isinstance(f, str) and f.strip()
+                     and not guard.looks_like_instruction(f)][:10]
             learned = found + [x["content"] for x in new]
             if learned and not await safety.is_allowed(provider, [{"role": "memory", "content": learned}], adult):
                 found, new, feedback = [], [], []
@@ -124,12 +130,22 @@ async def update(provider: ModelProvider, user_id: str, key: str, adult: bool) -
                 {"role": "system", "content": _SUMMARY},
                 {"role": "user", "content": json.dumps({"summary": t["summary"], "messages": _plain(old)})},
             ])
-            if summary and await safety.is_allowed(provider, [{"role": "memory", "content": summary}], adult):
+            try:
+                safe_summary = bool(summary) and await safety.is_allowed(provider, [{"role": "memory", "content": summary}], adult)
+            except safety.Attack:
+                safe_summary = False
+                log.info("a summary looked like an attack, dropping it")
+            if safe_summary:
                 with get_db() as db:
                     db.execute("UPDATE threads SET summary = ?, summary_cursor = ? WHERE user_id = ? AND persona_key = ?",
                                (summary[:4000], old[-1]["id"], user_id, key))
     except safety.MinorUser:
         lock_adult(user_id)
+    except safety.Attack:
+        log.info("a memory batch looked like an attack, skipping it")
+        with get_db() as db:
+            db.execute("UPDATE threads SET facts_cursor = ? WHERE user_id = ? AND persona_key = ?",
+                       (fresh[-1]["id"] if fresh else 0, user_id, key))
     except Filtered:
         # The provider won't read this batch, and never will: skip it so later messages can still be learned from.
         log.info("provider filtered a memory batch, skipping it")
