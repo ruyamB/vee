@@ -4,6 +4,7 @@ MESSAGE_STORE=qdrant keeps them in Qdrant, with the text encrypted using the key
 Anything else keeps them in the database (the default, and what the tests use).
 """
 import os
+import time
 import uuid
 from functools import lru_cache
 from pathlib import Path
@@ -64,7 +65,7 @@ def write(user_id: str, key: str, rows: list[tuple[int, str, str]]) -> None:
     embedded = [[1.0] + [0.0] * (vectors.DIM - 1)] * len(rows)
     points = [{
         "id": str(uuid.uuid5(uuid.NAMESPACE_URL, f"{user_id}/{key}/{seq}")), "vector": vector,
-        "payload": {"user_id": user_id, "persona_key": key, "seq": seq, "role": role,
+        "payload": {"user_id": user_id, "persona_key": key, "seq": seq, "role": role, "ts": time.time(),
                     "content": _cipher().encrypt(text.encode()).decode()},
     } for (seq, role, text), vector in zip(rows, embedded)]
     vectors._call("PUT", f"/collections/{_collection()}/points?wait=true", {"points": points})
@@ -77,7 +78,8 @@ def after(user_id: str, key: str, cursor: int) -> list[dict]:
                 "SELECT id, role, content FROM messages WHERE user_id = ? AND persona_key = ? AND id > ? ORDER BY id",
                 (user_id, key, cursor)).fetchall()
     try:
-        return [{"id": r["seq"], "role": r["role"], "content": _cipher().decrypt(r["content"].encode()).decode()}
+        return [{"id": r["seq"], "role": r["role"], "ts": r.get("ts"),
+                 "content": _cipher().decrypt(r["content"].encode()).decode()}
                 for r in _rows(user_id, key) if r["seq"] > cursor]
     except vectors.VectorError:
         raise HTTPException(503, "couldn't reach the message store, try again") from None

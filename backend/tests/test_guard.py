@@ -160,3 +160,13 @@ def test_memory_update_skips_an_attack_batch(client, monkeypatch):  # noqa: F811
     with get_db() as db:
         assert db.execute("SELECT COUNT(*) AS n FROM facts").fetchone()["n"] == 0
         assert db.execute("SELECT facts_cursor FROM threads").fetchone()["facts_cursor"] > 0
+
+
+def test_export_is_whatsapp_format(client):  # noqa: F811
+    send(client, OK, "hey you", OK)
+    r = client.get("/api/history/export?name=Vee&tz=0")
+    assert r.status_code == 200 and "attachment" in r.headers["content-disposition"]
+    lines = r.text.strip().splitlines()
+    import re
+    assert re.fullmatch(r"\d\d/\d\d/\d{4}, \d\d:\d\d - You: .+", lines[0])
+    assert re.fullmatch(r"\d\d/\d\d/\d{4}, \d\d:\d\d - Vee: hey you", lines[1])

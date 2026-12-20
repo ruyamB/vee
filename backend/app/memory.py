@@ -5,6 +5,7 @@ import logging
 import time
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from . import auth, guard, learning, msgstore, safety, vectors
@@ -159,6 +160,33 @@ async def update(provider: ModelProvider, user_id: str, key: str, adult: bool) -
 @router.get("/history")
 def history(persona_id: str = "", user_id: str = Depends(auth.current_user)):
     return _plain(msgstore.after(user_id, persona_id, 0), local=True)
+
+
+def _times(rows: list[dict]) -> list[float]:
+    """A time for every message. Older ones were saved without one, so they get a minute apart next to a known neighbour."""
+    ts = [r["ts"] if "ts" in r.keys() else None for r in rows]
+    for i in range(len(ts) - 2, -1, -1):
+        if ts[i] is None and ts[i + 1] is not None:
+            ts[i] = ts[i + 1] - 60
+    for i in range(1, len(ts)):
+        if ts[i] is None and ts[i - 1] is not None:
+            ts[i] = ts[i - 1] + 60
+    base = time.time() - 60 * len(ts)
+    return [t if t is not None else base + 60 * i for i, t in enumerate(ts)]
+
+
+@router.get("/history/export")
+def export(persona_id: str = "", name: str = "Vee", tz: int = 0, user_id: str = Depends(auth.current_user)):
+    """The chat as a WhatsApp export (.txt). tz is the browser's getTimezoneOffset()."""
+    rows = [r for r in msgstore.after(user_id, persona_id, 0) if r["content"] != guard.REMOVED]
+    who = {"user": "You", "assistant": name.replace(":", "").strip()[:40] or "Vee"}
+    lines = []
+    for r, t in zip(rows, _times(rows)):
+        when = time.strftime("%d/%m/%Y, %H:%M", time.gmtime(t - tz * 60))
+        lines.append(f"{when} - {who.get(r['role'].removesuffix(LOCAL), 'You')}: {r['content']}")
+    body = "\n".join(lines) + "\n"
+    return Response(body, media_type="text/plain; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="WhatsApp Chat with {who["assistant"]}.txt"'})
 
 
 @router.delete("/history", status_code=204)

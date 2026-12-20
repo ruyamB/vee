@@ -325,6 +325,19 @@ function Chat({ personaId, name }: { personaId: string; name: string }) {
     catch (e) { setNotice((e as Error).message) }
   }
 
+  async function exportChat() {
+    try {
+      const res = await fetch('/api/history/export' + query + `&name=${encodeURIComponent(name)}&tz=${new Date().getTimezoneOffset()}`, { credentials: 'include' })
+      if (!res.ok) throw new Error('couldn\'t export the chat')
+      const url = URL.createObjectURL(await res.blob())
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `WhatsApp Chat with ${name}.txt`
+      a.click()
+      URL.revokeObjectURL(url)
+    } catch (e) { setNotice((e as Error).message) }
+  }
+
   function schedule() {
     clearTimeout(timer.current)
     timer.current = window.setTimeout(flush, Math.max(0, Math.min(MERGE_QUIET_MS, deadline.current - Date.now())))
@@ -380,6 +393,7 @@ function Chat({ personaId, name }: { personaId: string; name: string }) {
           <strong>{name}</strong>
           <small>{busy ? 'typing…' : 'online'}</small>
         </div>
+        <button disabled={!messages.length} onClick={exportChat}>Export</button>
         <button disabled={busy || pending.length > 0 || !messages.length} onClick={() => wipe(true)}>Clear chat</button>
         <button disabled={busy || pending.length > 0} onClick={() => wipe(false)}>Reset</button>
       </header>
