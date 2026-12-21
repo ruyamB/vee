@@ -20,5 +20,5 @@ def clean_postgres():
     if os.environ["DATABASE_URL"]:
         from app.db import get_db
         with get_db() as db:
-            db.execute("DROP TABLE IF EXISTS users, sessions, personas, memories, security_events, activity, cache_seen, route_stats, usage, onboarding, messages, threads, facts")
+            db.execute("DROP TABLE IF EXISTS users, sessions, personas, memories, security_events, activity, cache_seen, route_stats, usage, onboarding, messages, threads, facts, chat_days, bond")
     yield

@@ -10,7 +10,7 @@ from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field
 
-from . import auth, guard, learning, length, memory, pacing, personas, quota, router as routing, safety, smallqwen
+from . import auth, bond, guard, learning, length, memory, pacing, personas, quota, router as routing, safety, smallqwen
 from .db import get_db
 from .model.base import Filtered, ModelError, ModelProvider
 from .model.openai_compat import get_provider
@@ -28,6 +28,7 @@ class ChatReq(BaseModel):
     # History lives on the server; the client only sends the new user message.
     message: str = Field(min_length=1, max_length=8000)
     persona_id: str | None = None
+    tz: int = 0  # the browser's getTimezoneOffset(), for the activity grid's day boundaries
 
 
 def _serverless() -> bool:
@@ -71,6 +72,10 @@ async def chat(
             memory.save_turn(user_id, key, req.message, SAFEWORD_REPLY)
         except HTTPException:
             pass  # stopping matters more than saving it
+        try:
+            bond.stopped(user_id, key)  # the scene is over, and she won't pitch another for a while
+        except Exception:
+            log.exception("could not record the safeword")
         body = _sse("token", {"text": SAFEWORD_REPLY}) + _sse("done", {})
         return StreamingResponse(iter([body]), media_type="text/event-stream")
     _rate_limit(user_id)
@@ -79,7 +84,31 @@ async def chat(
         raise HTTPException(429, f"slow down, try again in about {wait // 60 + 1} min")
     attack = guard.input_check(req.message)
     started = time.monotonic()
-    cached = None if attack or smallqwen.only() else routing.from_cache(user_id, key, persona, req.message)
+    with get_db() as db:
+        row = db.execute("SELECT adult_mode FROM users WHERE id = ?", (user_id,)).fetchone()
+        seen = db.execute("SELECT at FROM activity WHERE user_id = ? AND persona_key = ?", (user_id, key)).fetchone()
+    # Small Qwen's safety checking is much weaker, so adult mode with it is opt-in.
+    adult = bool(row["adult_mode"]) and smallqwen.adult_allowed()
+    turn = bond.begin(user_id, key, req.message, adult, seen["at"] if seen else None, req.tz)
+    if turn.locked_for:  # she isn't talking to them right now: no model, no cost, nothing saved
+        body = _sse("locked", {"message": bond.lock_line(), "seconds": int(turn.locked_for)})
+        return StreamingResponse(iter([body]), media_type="text/event-stream")
+    bond.count_day(user_id, req.tz)
+    if turn.canned:  # she's done with them. One line, no model.
+        async def canned_events():
+            await pacing.wait(persona, started)
+            try:
+                memory.save_turn(user_id, key, req.message, turn.canned)
+            except HTTPException as e:
+                yield _sse("error", {"message": e.detail})
+                return
+            yield _sse("token", {"text": turn.canned})
+            yield _sse("done", {})
+        return StreamingResponse(canned_events(), media_type="text/event-stream")
+    mood = bond.directive(turn, adult)
+    plain = (not turn.absence.kind and not turn.pitch and not turn.state.scene
+             and bond.mood_of(turn.state.likeness).spice >= 1)
+    cached = None if attack or smallqwen.only() or not plain else routing.from_cache(user_id, key, persona, req.message)
     reply = None
     if cached:
         line, fresh = cached
@@ -99,10 +128,6 @@ async def chat(
         return StreamingResponse(cached_events(), media_type="text/event-stream")
     quota.spend(user_id)
     routing.count("model")
-    with get_db() as db:
-        row = db.execute("SELECT adult_mode FROM users WHERE id = ?", (user_id,)).fetchone()
-    # Small Qwen's safety checking is much weaker, so adult mode with it is opt-in.
-    adult = bool(row["adult_mode"]) and smallqwen.adult_allowed()
     if persona:
         persona.pop("id")
         persona.pop("locked")
@@ -117,6 +142,8 @@ async def chat(
     message = {"role": "user", "content": req.message}
     history = [*memory._plain(recent), message]
     words = length.target_words(persona, req.message)
+    if words:
+        words = max(length.MIN_WORDS, round(words * bond.length_multiplier(turn, adult)))
 
     async def events():
         nonlocal reply
@@ -145,7 +172,7 @@ async def chat(
         notes = await learning.recall(user_id, key, req.message, adult)
         if notes:  # the safety checks see what the model will see
             context.append({"role": "memory", "content": notes})
-        prompt = safety.system_prompt(adult, persona, summary, facts, notes)
+        prompt = safety.system_prompt(adult, persona, summary, facts, notes, mood)
         if words:
             prompt += length.instruction(words)
         async def generate(model: ModelProvider, history: list[dict], code_check: bool,
@@ -183,17 +210,20 @@ async def chat(
                     raise
                 log.info("provider filtered the request, answering with small qwen")
                 local = True
-                short = safety.system_prompt(adult, smallqwen.slim(persona), "", facts, notes)
+                short = safety.system_prompt(adult, smallqwen.slim(persona), "", facts, notes, mood)
                 reply = await generate(smallqwen.ChatModel(),
                                        [*memory._plain(recent, local=True)[-8:], message], True,
                                        short + (length.instruction(words) if words else ""), tries=3)
                 if reply:
                     reply = smallqwen.strip_echo(req.message, reply)
             if reply is None:
+                if turn.pitch:
+                    bond.cancel_pitch(user_id, key)
                 yield _sse("blocked", blocked)
                 return
             await pacing.wait(persona, started)
             memory.save_turn(user_id, key, req.message, reply, local)
+            bond.settle(user_id, key, turn, safety.last_tone.get())
         except safety.Attack as a:
             attacked = a.kind
         except safety.MinorUser:

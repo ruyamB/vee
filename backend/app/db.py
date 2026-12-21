@@ -105,6 +105,28 @@ CREATE TABLE IF NOT EXISTS facts (
   content TEXT NOT NULL,
   UNIQUE (user_id, content)
 );
+CREATE TABLE IF NOT EXISTS chat_days (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  day TEXT NOT NULL,
+  n INTEGER NOT NULL,
+  PRIMARY KEY (user_id, day)
+);
+CREATE TABLE IF NOT EXISTS bond (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  persona_key TEXT NOT NULL,
+  likeness DOUBLE PRECISION NOT NULL,
+  rude_streak INTEGER NOT NULL DEFAULT 0,
+  heat INTEGER NOT NULL DEFAULT 0,
+  locked_until DOUBLE PRECISION NOT NULL DEFAULT 0,
+  scene TEXT NOT NULL DEFAULT '',
+  scene_turns INTEGER NOT NULL DEFAULT 0,
+  scene_at DOUBLE PRECISION NOT NULL DEFAULT 0,
+  pitched_at DOUBLE PRECISION NOT NULL DEFAULT 0,
+  red_at DOUBLE PRECISION NOT NULL DEFAULT 0,
+  last_day TEXT NOT NULL DEFAULT '',
+  pitched_turns INTEGER NOT NULL DEFAULT 15,
+  PRIMARY KEY (user_id, persona_key)
+);
 """
 
 _pools: dict[str, ConnectionPool] = {}

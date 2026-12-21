@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Account, lockText } from './Account'
 import { Landing } from './Landing'
-import { api, chat, type Fact, type Me, type Memory, type Msg, type Persona, type Step } from './api'
+import { api, chat, type AccountInfo, type Fact, type Me, type Memory, type Msg, type Persona, type Step } from './api'
 
 export function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined)
@@ -131,7 +132,7 @@ function Onboarding({ onDone, onLogout }: { onDone: () => void; onLogout: () => 
 function Main({ me, reload }: { me: Me; reload: () => void }) {
   const [personas, setPersonas] = useState<Persona[] | null>(null)
   const [active, setActive] = useState<string | null>(null)
-  const [view, setView] = useState<'chat' | 'memory' | 'refresh'>('chat')
+  const [view, setView] = useState<'chat' | 'memory' | 'refresh' | 'account'>('chat')
   const [error, setError] = useState('')
   useEffect(() => {
     api<Persona[]>('/personas').then((ps) => {
@@ -158,6 +159,7 @@ function Main({ me, reload }: { me: Me; reload: () => void }) {
           </button>
         ))}
         <h2>You</h2>
+        <button className={view === 'account' ? 'item on' : 'item'} onClick={() => setView('account')}>Your account</button>
         <button className={view === 'memory' ? 'item on' : 'item'} onClick={() => setView('memory')}>What she knows</button>
         <button className={view === 'refresh' ? 'item on' : 'item'} onClick={() => setView('refresh')}>Refresh account data</button>
         <div className="bottom">
@@ -169,11 +171,12 @@ function Main({ me, reload }: { me: Me; reload: () => void }) {
             }} />
             Adult mode
           </label>
-          <small>{me.email}</small>
+          <button className="link who" onClick={() => setView('account')} title="Your account">{me.email}</button>
           <button onClick={() => act(async () => { await api('/logout', 'POST'); reload() })}>Log out</button>
         </div>
       </aside>
       <main>
+        {view === 'account' && persona && <Account me={me} personaId={persona.id} name={persona.name} />}
         {view === 'memory' && <Facts />}
         {view === 'refresh' && <Refresh onDone={reload} />}
         {persona && (
@@ -285,9 +288,21 @@ function Chat({ personaId, name }: { personaId: string; name: string }) {
   const timer = useRef<number | undefined>(undefined)
   const deadline = useRef(0)
   const end = useRef<HTMLDivElement>(null)
+  const [lockedUntil, setLockedUntil] = useState(0)
+  const [now, setNow] = useState(Date.now())
   const query = `?persona_id=${personaId}`
   const load = () => api<Msg[]>('/history' + query).then(setMessages, (e) => setNotice(e.message))
   useEffect(() => { load(); return () => { abort.current?.abort(); clearTimeout(timer.current) } }, [])
+  useEffect(() => {
+    api<AccountInfo>(`/account?persona_id=${personaId}&tz=${new Date().getTimezoneOffset()}`)
+      .then((a) => { if (a.locked_for > 0) setLockedUntil(Date.now() + a.locked_for * 1000) }, () => {})
+  }, [])
+  useEffect(() => {
+    if (lockedUntil <= Date.now()) return
+    const t = window.setInterval(() => { setNow(Date.now()); if (Date.now() >= lockedUntil) setLockedUntil(0) }, 15000)
+    return () => clearInterval(t)
+  }, [lockedUntil])
+  const lockedFor = lockedUntil > now - 1 ? Math.max(0, Math.ceil((lockedUntil - Date.now()) / 1000)) : 0
   useEffect(() => { end.current?.scrollIntoView() }, [messages, pending, partial, busy])
 
   async function wipe(keepMemories: boolean) {
@@ -349,6 +364,7 @@ function Chat({ personaId, name }: { personaId: string; name: string }) {
     try {
       const res = await chat(text, personaId, ctl.signal, setPartial)
       if (res.kind === 'reply') setMessages([...history, { role: 'assistant', content: res.text }])
+      else if (res.kind === 'locked') { undo(); setNow(Date.now()); setLockedUntil(Date.now() + res.seconds * 1000) }
       else { undo(); setNotice(res.text) }
     } catch (e) {
       undo()
@@ -386,15 +402,16 @@ function Chat({ personaId, name }: { personaId: string; name: string }) {
         </div>
       </div>
       {notice && <p className="error notice">{notice}</p>}
+      {lockedFor > 0 && <p className="locked" role="status">{name} isn't talking to you right now. Back in {lockText(lockedFor)}.</p>}
       <form className="composer" onSubmit={(e) => { e.preventDefault(); send() }}>
-        <textarea rows={1} maxLength={8000} placeholder={`message ${name.toLowerCase()}…`} value={draft} disabled={busy}
+        <textarea rows={1} maxLength={8000} placeholder={lockedFor > 0 ? `${name.toLowerCase()} needs space…` : `message ${name.toLowerCase()}…`} value={draft} disabled={busy || lockedFor > 0}
           onChange={(e) => { setDraft(e.target.value); if (queue.current.length) schedule() }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() }
           }} />
         {busy
           ? <button type="button" onClick={() => abort.current?.abort()}>Stop</button>
-          : <button className="primary" disabled={!draft.trim()}>Send</button>}
+          : <button className="primary" disabled={!draft.trim() || lockedFor > 0}>Send</button>}
       </form>
       <p className="safeword">18+ · {name} is an AI · type <b>red</b> to stop, any time</p>
     </>

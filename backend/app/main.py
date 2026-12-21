@@ -1,4 +1,5 @@
 import os
+import time
 import uuid
 from contextlib import asynccontextmanager
 
@@ -6,7 +7,7 @@ from dotenv import load_dotenv
 from fastapi import Cookie, Depends, FastAPI, HTTPException, Response
 from pydantic import BaseModel, EmailStr, Field
 
-from . import auth, chat, learning, memory, neon_auth, onboarding, personas, smallqwen
+from . import auth, bond, chat, learning, memory, neon_auth, onboarding, personas, smallqwen
 from .db import IntegrityError, get_db, init_db
 
 load_dotenv()
@@ -125,6 +126,14 @@ def me(user_id: str = Depends(auth.current_user)):
         ).fetchone()
     return {"id": row["id"], "email": row["email"], "adult_mode": bool(row["adult_mode"]),
             "onboarded": onboarding.is_onboarded(user_id)}
+
+
+@app.get("/api/account")
+def account(persona_id: str = "", year: int = 0, tz: int = 0, user_id: str = Depends(auth.current_user)):
+    """The activity grid and how she feels about them. `tz` is the browser's getTimezoneOffset()."""
+    this = int(bond.day_of(time.time(), tz)[:4])
+    year = year if int(bond.START_DAY[:4]) <= year <= this else this
+    return bond.account(user_id, persona_id, year, tz)
 
 
 @app.post("/api/settings/adult-mode", status_code=204)

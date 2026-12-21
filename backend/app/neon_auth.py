@@ -3,6 +3,7 @@
 The browser never talks to Neon Auth: this server verifies the credentials there and then
 issues its own httpOnly session cookie, same as with local auth.
 """
+import logging
 import os
 
 import httpx
@@ -33,10 +34,18 @@ def _json(r: httpx.Response) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def _check_origin(data: dict) -> None:
+    """Neon Auth rejects origins it doesn't trust. Say so, instead of pretending the user did something wrong."""
+    if data.get("code") == "INVALID_ORIGIN":
+        logging.getLogger(__name__).error("Neon Auth rejected our origin %s: add it to the trusted domains", os.environ.get("APP_ORIGIN"))
+        raise HTTPException(503, "login is misconfigured on our side, try again later")
+
+
 def sign_up(email: str, password: str) -> str:
     """Returns the Neon Auth user id."""
     r = _post("/sign-up/email", {"email": email, "password": password, "name": email})
     data = _json(r)
+    _check_origin(data)
     if r.status_code == 200:
         # No token means verification is pending (or the email is taken and Neon is hiding that).
         if not data.get("token") or not data.get("user", {}).get("id"):
@@ -53,6 +62,7 @@ def sign_in(email: str, password: str) -> str | None:
     """Returns the Neon Auth user id, or None if the credentials are wrong."""
     r = _post("/sign-in/email", {"email": email, "password": password})
     data = _json(r)
+    _check_origin(data)
     if r.status_code == 200 and data.get("token") and data.get("user", {}).get("id"):
         return data["user"]["id"]
     if r.status_code == 403:

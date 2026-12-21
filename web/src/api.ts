@@ -22,7 +22,14 @@ async function errorText(r: Response) {
   return `request failed (${r.status})`
 }
 
+export type AccountInfo = {
+  since: string; today: string; year: number
+  days: Record<string, number>; total: number; active_days: number; streak: number; longest: number
+  locked_for: number; in_scene: boolean
+}
+
 export type ChatResult = { kind: 'reply'; text: string } | { kind: 'blocked'; text: string }
+  | { kind: 'locked'; text: string; seconds: number }
 
 export async function chat(
   message: string, personaId: string | null, signal: AbortSignal, onText: (t: string) => void,
@@ -30,7 +37,7 @@ export async function chat(
   const r = await fetch('/api/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message, persona_id: personaId }),
+    body: JSON.stringify({ message, persona_id: personaId, tz: new Date().getTimezoneOffset() }),
     signal,
   })
   if (!r.ok || !r.body) throw new Error(await errorText(r))
@@ -49,6 +56,7 @@ export async function chat(
       if (event === 'token') onText((text += data.text))
       else if (event === 'done') return { kind: 'reply', text }
       else if (event === 'blocked') return { kind: 'blocked', text: data.message }
+      else if (event === 'locked') return { kind: 'locked', text: data.message, seconds: data.seconds }
       else if (event === 'error') throw new Error(data.message)
     }
   }
