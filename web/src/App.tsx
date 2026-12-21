@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Landing } from './Landing'
 import { api, chat, type Fact, type Me, type Memory, type Msg, type Persona, type Step } from './api'
 
 export function App() {
@@ -13,36 +14,6 @@ export function App() {
   return auth
     ? <Auth mode={auth} setMode={setAuth} onDone={load} />
     : <Landing go={setAuth} />
-}
-
-function Landing({ go }: { go: (m: 'login' | 'signup') => void }) {
-  return (
-    <div className="landing">
-      <nav>
-        <span className="logo">filth-bot</span>
-        <button className="link" onClick={() => go('login')}>Log in</button>
-      </nav>
-      <section className="hero">
-        <div>
-          <p className="eyebrow">18+ only</p>
-          <h1>she's going to be <em>insufferable</em> about you.</h1>
-          <p className="lede">Meet Vee. Smug, patient, funny, and she remembers what you told her last week. Answer a few of her questions and she'll work out how to get to you.</p>
-          <button className="primary big" onClick={() => go('signup')}>Meet her</button>
-        </div>
-        <div className="preview" aria-hidden="true">
-          <div className="bubble me">can't sleep</div>
-          <div className="bubble her">three in the morning and you came to me instead of a podcast.</div>
-          <div className="bubble her">i'm flattered and suspicious</div>
-        </div>
-      </section>
-      <section className="points">
-        <div><h3>she asks first</h3><p>Six questions, written as you answer them. No two setups are the same.</p></div>
-        <div><h3>she remembers</h3><p>Your name, your dog, the joke from Tuesday. You can see it and delete it.</p></div>
-        <div><h3>you can stop her</h3><p>Type <b>red</b> at any point and the scene ends.</p></div>
-      </section>
-      <footer>For adults. Vee is an AI character; she stays in character and will talk as if she's human.</footer>
-    </div>
-  )
 }
 
 function Auth({ mode, setMode, onDone }: {
@@ -69,7 +40,9 @@ function Auth({ mode, setMode, onDone }: {
     <div className="center">
       <form className="card" onSubmit={submit}>
         <button type="button" className="link back" onClick={() => setMode(null)}>← back</button>
-        <h1>{signup ? 'create your account' : 'welcome back'}</h1>
+        <span className="logo">filth-bot</span>
+        <h1>{signup ? 'make it official.' : 'she kept your seat.'}</h1>
+        <p className="dim">{signup ? 'Email, a password, and a promise that you\'re an adult.' : 'Log in and pick up where you left off.'}</p>
         <label>Email
           <input type="email" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} />
         </label>
@@ -80,7 +53,7 @@ function Auth({ mode, setMode, onDone }: {
         {signup && (
           <label className="row">
             <input type="checkbox" required checked={adult} onChange={(e) => setAdult(e.target.checked)} />
-            I am 18 or older, and I know Vee is an AI
+            I'm 18 or older, and I know Vee is an AI
           </label>
         )}
         {error && <p className="error">{error}</p>}
@@ -134,7 +107,7 @@ function Onboarding({ onDone, onLogout }: { onDone: () => void; onLogout: () => 
     <div className="center">
       <div className="card onboard">
         {q && <div className="progress">{Array.from({ length: q.total }, (_, i) => <i key={i} className={i < q.step ? 'on' : ''} />)}</div>}
-        <div className="who"><span className="avatar">V</span><span>Vee</span></div>
+        <div className="who"><span className="avatar small">V</span><span>Vee is getting to know you</span></div>
         {busy ? <div className="dots"><i /><i /><i /></div> : q ? (
           <div className="step" key={q.step}>
             <h1>{q.question}</h1>
@@ -145,7 +118,7 @@ function Onboarding({ onDone, onLogout }: { onDone: () => void; onLogout: () => 
               <input maxLength={500} placeholder="or say it yourself" value={draft} onChange={(e) => setDraft(e.target.value)} />
               <button className="primary" disabled={!draft.trim()}>Next</button>
             </form>
-            {q.step === q.total && <p className="hint">last one. once you answer, this is locked in until you refresh your account data.</p>}
+            {q.step === q.total && <p className="hint">last one. After this her setup is locked in until you refresh your account data.</p>}
           </div>
         ) : null}
         {error && <><p className="error">{error}</p><button onClick={fetchStep}>Try again</button></>}
@@ -423,6 +396,7 @@ function Chat({ personaId, name }: { personaId: string; name: string }) {
           ? <button type="button" onClick={() => abort.current?.abort()}>Stop</button>
           : <button className="primary" disabled={!draft.trim()}>Send</button>}
       </form>
+      <p className="safeword">18+ · {name} is an AI · type <b>red</b> to stop, any time</p>
     </>
   )
 }
