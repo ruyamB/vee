@@ -332,7 +332,8 @@ function Chat({ personaId, name }: { personaId: string; name: string }) {
       const url = URL.createObjectURL(await res.blob())
       const a = document.createElement('a')
       a.href = url
-      a.download = `WhatsApp Chat with ${name}.txt`
+      const d = new Date(), p = (n: number) => String(n).padStart(2, '0')
+      a.download = `${name} chat ${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}${p(d.getMinutes())}.txt`
       a.click()
       URL.revokeObjectURL(url)
     } catch (e) { setNotice((e as Error).message) }

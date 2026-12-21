@@ -186,7 +186,7 @@ def export(persona_id: str = "", name: str = "Vee", tz: int = 0, user_id: str = 
         lines.append(f"{when} - {who.get(r['role'].removesuffix(LOCAL), 'You')}: {r['content']}")
     body = "\n".join(lines) + "\n"
     return Response(body, media_type="text/plain; charset=utf-8",
-                    headers={"Content-Disposition": f'attachment; filename="WhatsApp Chat with {who["assistant"]}.txt"'})
+                    headers={"Content-Disposition": f'attachment; filename="{who["assistant"]} chat {time.strftime("%Y-%m-%d %H%M", time.gmtime(time.time() - tz * 60))}.txt"'})
 
 
 @router.delete("/history", status_code=204)
